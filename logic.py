@@ -55,16 +55,18 @@ class EnvironmentLogic:
     def setup(self):
         self.agent = AgentLogic(self)
         self.snake_body = [self.agent.head]
-        self.update_head()
+        self.update_snake()
         self.apple = self.set_apple()
 
     def reset(self):
         self.apple = self.set_apple()
 
-    def update_head(self):
+    def update_snake(self):
         x = self.agent.head[0]
         y = self.agent.head[1]
         self.grid[x][y] = HEAD
+        for c in self.agent.body:
+            self.grid[c[0]][c[1]] = BODY
 
     def clear_square(self, coordinates):
         self.grid[coordinates[0]][coordinates[1]] = None
@@ -93,8 +95,9 @@ class EnvironmentLogic:
         return self.apple == self.agent.head
 
     def is_valid_move(self, coordinates):
-        return is_in_grid(coordinates[0]) and is_in_grid(coordinates[1])
-        # add hit self
+        is_grid = is_in_grid(coordinates[0]) and is_in_grid(coordinates[1])
+        is_hit_self = self.agent.body.__contains__(coordinates)
+        return is_grid and not is_hit_self
 
     def do(self, move):
         prev_position = self.agent.head
@@ -103,7 +106,7 @@ class EnvironmentLogic:
         if self.is_valid_move((new_x, new_y)):
             self.clear_square(prev_position)
             self.agent.move(new_x, new_y)
-            self.update_head()
+            self.update_snake()
             if self.eat_apple():
                 return REWARD_WIN, self.get_radar()
             return REWARD_MOVE, self.get_radar()
@@ -142,6 +145,7 @@ class QTableLogic:
                 print('')
         print('----------------')
 
+
 class AgentLogic:
     def __init__(self, environment):
         self.noise = NOISE
@@ -152,29 +156,57 @@ class AgentLogic:
         self.qtable = QTableLogic()
         self.prev_state = None
         self.state = None
+        self.size = 0
+        self.body = []
+        self.last_tail_position = None
 
     def reset(self):
         self.score = 0
 
+    def gain_body(self):
+        self.body.append(self.last_tail_position)
+        self.size += 1
+        self.env.update_snake()
+
+    def die(self):
+        for coordinates in self.body:
+            self.env.clear_square(coordinates)
+        self.env.clear_square(self.head)
+        self.size = 0
+        self.body = []
+        self.head = CENTER
+        self.env.update_snake()
+
     def choose_action(self):
         if random() < self.noise:
             self.noise *= 0.9999
-            self.current_action = choice(MOVES)
-            return
+            return choice(MOVES)
         self.qtable.add_state(self.state)
-        self.current_action = arg_max(self.qtable.get_state(self.state))
+        return arg_max(self.qtable.get_state(self.state))
 
     def move(self, x, y):
+        if self.size == 0:
+            self.last_tail_position = self.head
+        else:
+            self.last_tail_position = self.body.pop()
+            self.env.clear_square(self.last_tail_position)
+            self.body.insert(0, self.head)
         self.head = (x, y)
 
     def do(self):
         self.state = self.env.get_radar()
-        self.choose_action()
+        action = self.choose_action()
 
-        reward, new_state = self.env.do(self.current_action)
+        reward, new_state = self.env.do(action)
         self.score += reward
 
-        self.qtable.update(reward, self.state, new_state, self.current_action)
+        if reward == REWARD_WIN:
+            self.gain_body()
+
+        if reward == REWARD_HIT:
+            self.die()
+
+        self.qtable.update(reward, self.state, new_state, action)
         self.prev_state = self.state
         self.state = new_state
 

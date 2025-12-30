@@ -21,8 +21,8 @@ class NoGraphic(GameLogic):
         super().setup()
 
     def run(self):
-        while self.iterations < 1000:
-            if self.iterations > 990:
+        while self.iterations < 10000:
+            if self.iterations > 9990:
                 self.print_grid()
                 print(self.env.get_radar())
                 print()
