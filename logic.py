@@ -1,14 +1,22 @@
-from random import random
+from random import random, choice
 from math import floor
+# from matplotlib import pyplot as plt
+
 
 GRID_SIZE = 7
+RADAR_SIZE = 9
 CENTER = (3,3)
-UP, DOWN, LEFT, RIGHT, LEFT_UP, RIGHT_UP, LEFT_DOWN, RIGHT_DOWN = (0,-1), (0,1), (-1,0), (0,1), (-1,-1), (1,-1), (-1,1), (1,1)
-MOVES = [UP, DOWN, LEFT, RIGHT, LEFT_UP, RIGHT_UP, LEFT_DOWN, RIGHT_DOWN]
-HEAD = 'O'
-BODY = 'X'
-APPLE = 'A'
-WALL = 'W'
+UP, DOWN, LEFT, RIGHT = (0,-1), (0,1), (-1,0), (1,0)
+MOVES = [UP, DOWN, LEFT, RIGHT]
+HEAD, BODY, APPLE, WALL = 'O', 'X', 'A', 'W'
+
+REWARD_WIN = 100
+REWARD_HIT = -10
+REWARD_MOVE = -2
+
+LEARNING_RATE = 0.8
+DISCOUNT_FACTOR = 0.8
+NOISE = 1
 
 def sign(value):
     if value < 0:
@@ -18,10 +26,16 @@ def sign(value):
     else:
         return 1
 
-def radar_index(x, y):
+def radar_index(x, y): # thanks Alex
     return 3*x+y+4
 
-class LogicEnvironment:
+def is_in_grid(c):
+    return 0 <= c < GRID_SIZE
+
+def arg_max(table):
+    return max(table, key=table.get)
+
+class EnvironmentLogic:
     def __init__(self):
         self.apple = None
         self.agent = None
@@ -39,52 +53,147 @@ class LogicEnvironment:
         return x,y
 
     def setup(self):
-        self.agent = LogicAgent(self)
+        self.agent = AgentLogic(self)
         self.snake_body = [self.agent.head]
-        self.move_head()
+        self.update_head()
         self.apple = self.set_apple()
 
-    def move_head(self):
+    def reset(self):
+        self.apple = self.set_apple()
+
+    def update_head(self):
         x = self.agent.head[0]
         y = self.agent.head[1]
         self.grid[x][y] = HEAD
 
+    def clear_square(self, coordinates):
+        self.grid[coordinates[0]][coordinates[1]] = None
+
     def get_radar(self):
-        radar = [None] * 9
+        radar = [None] * RADAR_SIZE
         x = self.agent.head[0]
         y = self.agent.head[1]
-        for i in range(-1, 2):
-            for j in range(-1, 2):
+        for j in range(-1, 2):
+            for i in range(-1, 2):
                 if i != 0 or j != 0:
-                    if x + i >= 0:
-                        if y + j >= 0:
+                    if is_in_grid(x + i):
+                        if is_in_grid(y + j):
                             radar[radar_index(i, j)] = self.grid[x+i][y+j]
                         else:
                             radar[radar_index(i, j)] = WALL
                     else:
                         radar[radar_index(i, j)] = WALL
-        if radar.__contains__(APPLE): # not sure it works
-            return radar
-        # todo compute apple position
-        x_diff = sign(self.apple[0] - x)
-        y_diff = sign(self.apple[1] - y)
-        radar[radar_index(x_diff,y_diff)] = APPLE
-        return radar
+        if not radar.__contains__(APPLE):
+            x_diff = sign(self.apple[0] - x)
+            y_diff = sign(self.apple[1] - y)
+            radar[radar_index(x_diff,y_diff)] = APPLE
+        return tuple(radar)
+
+    def eat_apple(self):
+        return self.apple == self.agent.head
+
+    def is_valid_move(self, coordinates):
+        return is_in_grid(coordinates[0]) and is_in_grid(coordinates[1])
+        # add hit self
+
+    def do(self, move):
+        prev_position = self.agent.head
+        new_x = self.agent.head[0] + move[0]
+        new_y = self.agent.head[1] + move[1]
+        if self.is_valid_move((new_x, new_y)):
+            self.clear_square(prev_position)
+            self.agent.move(new_x, new_y)
+            self.update_head()
+            if self.eat_apple():
+                return REWARD_WIN, self.get_radar()
+            return REWARD_MOVE, self.get_radar()
+        return REWARD_HIT, self.get_radar()
 
 
-class LogicAgent:
+class QTableLogic:
+    def __init__(self):
+        self.qtable = {}
+        self.learning_rate = LEARNING_RATE
+        self.discount_factor = DISCOUNT_FACTOR
+
+    def add_state(self, state):
+        if state not in self.qtable.keys():
+            self.qtable[state] = {}
+            for a in MOVES:
+                self.qtable[state][a] = 0.0
+
+    def get_state(self, state):
+        return self.qtable[state]
+
+    def update(self, reward, prev_state, new_state, current_action):
+        self.add_state(prev_state)
+        self.add_state(new_state)
+        max_q = max(self.qtable[new_state].values())
+        self.qtable[prev_state][current_action] += self.learning_rate * (reward + self.discount_factor * max_q - self.qtable[prev_state][current_action])
+
+    def print(self):
+        print('------QTABLE------')
+        for state, actions in self.qtable.items():
+            positives_actions = dict([(a, p) for (a, p) in actions.items() if p > 0.0])
+            if len(positives_actions) != 0:
+                print(state, end=': ')
+                max_action = max(positives_actions, key=positives_actions.get)
+                print(f'{max_action}: {actions[max_action]}', end=', ')
+                print('')
+        print('----------------')
+
+class AgentLogic:
     def __init__(self, environment):
+        self.noise = NOISE
         self.env = environment
         self.head = CENTER
+        self.score = 0
+        self.current_action = None
+        self.qtable = QTableLogic()
+        self.prev_state = None
+        self.state = None
 
-    def move(self, move):
-        self.head = (self.head[0] + move[0], self.head[1] + move[1])
+    def reset(self):
+        self.score = 0
 
-class Game:
+    def choose_action(self):
+        if random() < self.noise:
+            self.noise *= 0.9999
+            self.current_action = choice(MOVES)
+            return
+        self.qtable.add_state(self.state)
+        self.current_action = arg_max(self.qtable.get_state(self.state))
+
+    def move(self, x, y):
+        self.head = (x, y)
+
+    def do(self):
+        self.state = self.env.get_radar()
+        self.choose_action()
+
+        reward, new_state = self.env.do(self.current_action)
+        self.score += reward
+
+        self.qtable.update(reward, self.state, new_state, self.current_action)
+        self.prev_state = self.state
+        self.state = new_state
+
+        return self.env.eat_apple()
+
+class GameLogic:
     def __init__(self):
         self.env = None
+        self.iterations = 0
+        self.scores = []
 
     def setup(self):
-        self.env = LogicEnvironment()
+        self.env = EnvironmentLogic()
         self.env.setup()
-        print(self.env.get_radar())
+
+    def update_win(self):
+        self.iterations += 1
+        self.scores.append(self.env.agent.score)
+
+    # def end_game(self):
+    #     plt.figure(1)
+    #     plt.plot(self.ryu_score, label="Ryu")
