@@ -1,7 +1,8 @@
 from random import random, choice
 from math import floor
 # from matplotlib import pyplot as plt
-
+import pickle
+from os.path import exists
 
 GRID_SIZE = 7
 RADAR_SIZE = 9
@@ -40,7 +41,6 @@ class EnvironmentLogic:
         self.apple = None
         self.agent = None
         self.grid = [None] * GRID_SIZE
-        self.snake_body = None
         for i in range(GRID_SIZE):
             self.grid[i] = [None] * GRID_SIZE
 
@@ -52,9 +52,8 @@ class EnvironmentLogic:
         self.grid[x][y] = APPLE
         return x,y
 
-    def setup(self):
-        self.agent = AgentLogic(self)
-        self.snake_body = [self.agent.head]
+    def setup(self, learning_rate, discount_factor):
+        self.agent = AgentLogic(self, learning_rate, discount_factor)
         self.update_snake()
         self.apple = self.set_apple()
 
@@ -112,12 +111,15 @@ class EnvironmentLogic:
             return REWARD_MOVE, self.get_radar()
         return REWARD_HIT, self.get_radar()
 
+    def get_status(self):
+        return f"{self.get_radar()} / Score : {self.agent.score}"
+
 
 class QTableLogic:
-    def __init__(self):
+    def __init__(self, learning_rate, discount_factor):
         self.qtable = {}
-        self.learning_rate = LEARNING_RATE
-        self.discount_factor = DISCOUNT_FACTOR
+        self.learning_rate = learning_rate
+        self.discount_factor = discount_factor
 
     def add_state(self, state):
         if state not in self.qtable.keys():
@@ -145,34 +147,44 @@ class QTableLogic:
                 print('')
         print('----------------')
 
+    def load(self, filename):
+        if exists(filename):
+            with open(filename, 'rb') as file:
+                self.qtable = pickle.load(file)
+
+    def save(self, filename = ''):
+        with open(f"qtables/{filename}l_{self.learning_rate}_d_{self.discount_factor}.qtable", 'wb') as file:
+            pickle.dump(self.qtable, file)
+
 
 class AgentLogic:
-    def __init__(self, environment):
+    def __init__(self, environment, learning_rate, discount_factor):
         self.noise = NOISE
         self.env = environment
         self.head = CENTER
         self.score = 0
         self.current_action = None
-        self.qtable = QTableLogic()
+        self.qtable = QTableLogic(learning_rate, discount_factor)
         self.prev_state = None
         self.state = None
-        self.size = 0
         self.body = []
         self.last_tail_position = None
+        self.play_mode = False
+
+    def set_play_mode(self, play_mode):
+        self.play_mode = play_mode
 
     def reset(self):
         self.score = 0
 
     def gain_body(self):
         self.body.append(self.last_tail_position)
-        self.size += 1
         self.env.update_snake()
 
     def die(self):
         for coordinates in self.body:
             self.env.clear_square(coordinates)
         self.env.clear_square(self.head)
-        self.size = 0
         self.body = []
         self.head = CENTER
         self.env.update_snake()
@@ -185,7 +197,7 @@ class AgentLogic:
         return arg_max(self.qtable.get_state(self.state))
 
     def move(self, x, y):
-        if self.size == 0:
+        if len(self.body) == 0:
             self.last_tail_position = self.head
         else:
             self.last_tail_position = self.body.pop()
@@ -206,7 +218,9 @@ class AgentLogic:
         if reward == REWARD_HIT:
             self.die()
 
-        self.qtable.update(reward, self.state, new_state, action)
+        if not self.play_mode:
+            print("Update QTable")
+            self.qtable.update(reward, self.state, new_state, action)
         self.prev_state = self.state
         self.state = new_state
 
@@ -216,16 +230,24 @@ class GameLogic:
     def __init__(self):
         self.env = None
         self.iterations = 0
+        self.max_len = 0
         self.scores = []
 
-    def setup(self):
+    def setup(self, learning_rate, discount_factor, filename = ''):
         self.env = EnvironmentLogic()
-        self.env.setup()
+        self.env.setup(learning_rate, discount_factor)
+        if filename != '':
+            self.env.agent.qtable.load(filename)
 
     def update_win(self):
         self.iterations += 1
         self.scores.append(self.env.agent.score)
+        size = len(self.env.agent.body)
+        if size > self.max_len:
+            self.max_len = size
 
-    # def end_game(self):
+    def end_game(self):
+        self.env.agent.qtable.save('test_')
+        print(f"Final qtable : {len(self.env.agent.qtable.qtable)} / Max length : {self.max_len}")
     #     plt.figure(1)
     #     plt.plot(self.ryu_score, label="Ryu")
