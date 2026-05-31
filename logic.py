@@ -47,7 +47,7 @@ class EnvironmentLogic:
     def set_apple(self):
         x = floor(random() * 10 % GRID_SIZE)
         y = floor(random() * 10 % GRID_SIZE)
-        if (x, y) == self.agent.head:
+        if (x, y) == self.agent.head or (x, y) in self.agent.body:
             return self.set_apple() # recurse :)
         self.grid[x][y] = APPLE
         return x,y
@@ -151,6 +151,9 @@ class QTableLogic:
         if exists(filename):
             with open(filename, 'rb') as file:
                 self.qtable = pickle.load(file)
+            print(f"Loaded qtable from '{filename}' ({len(self.qtable)} states)")
+        else:
+            print(f"No qtable found at '{filename}', starting fresh")
 
     def save(self, filename = ''):
         with open(f"qtables/{filename}l_{self.learning_rate}_d_{self.discount_factor}.qtable", 'wb') as file:
@@ -219,7 +222,7 @@ class AgentLogic:
             self.die()
 
         if not self.play_mode:
-            print("Update QTable")
+            # print("Update QTable")
             self.qtable.update(reward, self.state, new_state, action)
         self.prev_state = self.state
         self.state = new_state

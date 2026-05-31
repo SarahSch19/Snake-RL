@@ -23,12 +23,12 @@ class NoGraphic(GameLogic):
         print(self.env.agent.play_mode)
         sleep(1)
         while self.iterations < iterations:
-            # print(f"{self.iterations} / {self.env.get_status()}")
-            # if self.iterations > 9990:
-            #     self.print_grid()
-            #     print(self.env.get_status())
-            #     print()
-            #     sleep(0.5)
+            print(f"{self.iterations} / {self.env.get_status()}")
+            if self.iterations > 9990:
+                self.print_grid()
+                # print(self.env.get_status())
+                # print()
+                sleep(0.5)
             # print(self.iterations)
             win = self.env.agent.do()
             if win:
